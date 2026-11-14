@@ -2,7 +2,7 @@
 """Does river influence explain the mangrove regional carbon level the covariates miss?
 
 The variance partition shows that a mangrove region's mean soil-carbon level cannot be
-predicted from the 28 global covariates (leave-one-region-out R2 <= 0.03). This test asks
+predicted from the 28 global covariates (leave-one-region-out R2 0.27). This test asks
 whether one physically interpretable setting variable, the share of a region's mangroves
 that are estuarine (river-fed) rather than marine, carries that level. Each benchmark core
 is labelled by the nearest polygon of the global estuarine/marine mangrove map of Zhang et
@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data/processed"
 Z = ROOT / "data/external/zhang2024"
 MAX_KM = 5.0
-N_PERM = 2000
-ALPHA = 10.0
+N_PERM = 499
+ALPHA = None          # None: penalty chosen inside each training fold (nested)
 
 
 def label_cores(df):
@@ -49,14 +49,12 @@ def label_cores(df):
 
 
 def loro_r2(Xm, yv):
-    from sklearn.linear_model import Ridge
-    from sklearn.metrics import r2_score
-    pred = np.empty(len(yv))
-    for i in range(len(yv)):
-        tr = np.arange(len(yv)) != i
-        mu, sd = Xm[tr].mean(0), Xm[tr].std(0) + 1e-9
-        pred[i] = Ridge(alpha=ALPHA).fit((Xm[tr] - mu) / sd, yv[tr]).predict(((Xm[i] - mu) / sd)[None])[0]
-    return float(r2_score(yv, pred)), pred
+    """Leave-one-region-out R2 of region means with the ridge penalty chosen inside each
+    training fold, the same routine as the variance partition (variance_partition.level_r2)."""
+    sys.path.insert(0, str(ROOT / "src" / "models"))
+    from variance_partition import level_r2
+    r2, _, pred = level_r2(Xm, yv, ALPHA, return_pred=True)
+    return r2, pred
 
 
 def main():

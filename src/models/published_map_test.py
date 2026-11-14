@@ -55,6 +55,45 @@ def sample_map(lons, lats):
     return mean, lower, out["upper"]
 
 
+M23 = "https://zenodo.org/records/7729492/files/mangroves_tiles_SOC_predictions_2020.zip"
+M23_FN = "tt_final/{t}/sol_soc.tha_mangroves.typology_{k}_30m_s0..100cm_2020_global_v1.1.tif"
+
+
+def m23_tile(lon, lat):
+    """1-degree tile name of the Maxwell et al. (2023) archive: E/N tiles are named by the
+    floor of the coordinate, W/S tiles by the absolute ceiling (000E_05N spans 0-1E, 5-6N;
+    034W_08S spans 35-34W, 9-8S)."""
+    import math
+    lo = f"{math.floor(lon):03d}E" if lon >= 0 else f"{-math.ceil(lon):03d}W"
+    la = f"{math.floor(lat):02d}N" if lat >= 0 else f"{-math.ceil(lat):02d}S"
+    return f"{lo}_{la}"
+
+
+def sample_maxwell2023(lons, lats):
+    """Mean 0-100 cm SOC stock of the 2020 map of Maxwell et al. (2023; Zenodo 7729492) and its
+    95% bounds at points. The record is one zip of 1-degree tiles; only the tiles holding cores
+    are read, by HTTP range request."""
+    import sys
+    from rasterio.io import MemoryFile
+    sys.path.insert(0, str(ROOT / "src" / "acquire"))
+    import remote_zip
+    z = remote_zip.open_zip(M23); have = {i.filename for i in z.infolist()}
+    out = {k: np.full(len(lons), np.nan) for k in ("m", "l.std", "u.std")}
+    tiles = pd.Series([m23_tile(x, y) for x, y in zip(lons, lats)])
+    for t, idx in tiles.groupby(tiles).groups.items():
+        for k in out:
+            fn = M23_FN.format(t=t, k=k)
+            if fn not in have:
+                continue
+            with MemoryFile(z.read(fn)) as mf, mf.open() as ds:
+                v = np.array([x[0] for x in ds.sample([(lons[i], lats[i]) for i in idx])], dtype="float64")
+                out[k][idx] = np.where((v == ds.nodata) | ~np.isfinite(v), np.nan, v)
+        print(f"  tile {t}: {len(idx)} cores", flush=True)
+    mean = np.where(out["m"] > 0, out["m"], np.nan); ok = np.isfinite(mean)
+    lower = np.where(ok & ~np.isfinite(out["l.std"]), 0.0, out["l.std"])
+    return mean, lower, out["u.std"]
+
+
 def training_distance_km(lats, lons):
     """Distance from each point to the nearest location in the map's training data."""
     import geopandas as gpd
@@ -72,17 +111,23 @@ def training_distance_km(lats, lons):
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--map", choices=["sanderman_v12", "maxwell2023"], default="sanderman_v12")
+    MAP = ap.parse_args().map
+    suffix = "" if MAP == "sanderman_v12" else f"_{MAP}"
     soc = pd.read_parquet(ROOT / "data/processed/soc_labels.parquet")
     reg = pd.read_csv(ROOT / "data/processed/delta_registry.csv")
     core = set(reg[reg.role == "core"].id)
     df = soc[soc.delta_id.isin(core)].dropna(subset=["lat", "lon", "soc_0_100_Mgha"]).copy()
-    print(f"sampling Sanderman map at {len(df)} core-delta cores (remote COGs)...")
-    df["map_soc"], df["map_lo"], df["map_hi"] = sample_map(df.lon.to_numpy(), df.lat.to_numpy())
+    print(f"sampling {MAP} map at {len(df)} core-delta cores (remote COGs)...")
+    sampler = sample_map if MAP == "sanderman_v12" else sample_maxwell2023
+    df["map_soc"], df["map_lo"], df["map_hi"] = sampler(df.lon.to_numpy(), df.lat.to_numpy())
     df["train_km"] = training_distance_km(df.lat.to_numpy(), df.lon.to_numpy())
     m = df.dropna(subset=["map_soc"]).copy()
     print(f"resolved {len(m)}/{len(df)} cores with a published-map value")
     m[["core_id", "delta_id", "lat", "lon", "soc_0_100_Mgha", "map_soc", "map_lo", "map_hi",
-       "train_km"]].to_csv(ROOT / "data/processed/published_map_cores.csv", index=False)
+       "train_km"]].to_csv(ROOT / f"data/processed/published_map_cores{suffix}.csv", index=False)
 
     def stats(g):
         o, p = g.soc_0_100_Mgha.to_numpy(), g.map_soc.to_numpy()
@@ -104,7 +149,8 @@ def main():
                 median_abs_bias=round(float(per.bias.abs().median()), 1),
                 pi95_coverage=round(float(np.mean((o >= m.map_lo.to_numpy()) & (o <= m.map_hi.to_numpy()))), 2),
                 pi95_median_rel_width=round(float(np.median((m.map_hi - m.map_lo) / m.map_soc)), 2),
-                layer="typology_m (mean), Zenodo 7727569 v1.2, epoch 2000-2002")
+                layer=("typology_m (mean), Zenodo 7727569 v1.2, epoch 2000-2002" if MAP == "sanderman_v12"
+                       else "soc.tha typology_m 0-100 cm, year 2020, Zenodo 7729492 (Maxwell et al. 2023)"))
     ind = m[m.train_km > INDEP_KM]
     per_ind = ind.groupby("delta_id").apply(stats).reset_index()
     overlap = dict(indep_km=INDEP_KM,
@@ -117,9 +163,9 @@ def main():
                                                             if len(per_ind) else None),
                    per_delta_independent=per_ind.to_dict("records"))
     out = {"global": glob, "per_delta": per.to_dict("records"), "training_overlap": overlap}
-    (ROOT / "data/processed/published_map_test.json").write_text(json.dumps(out, indent=1))
+    (ROOT / f"data/processed/published_map_test{suffix}.json").write_text(json.dumps(out, indent=1))
 
-    print("\n=== Sanderman 2018 published map vs in-situ, per delta ===")
+    print(f"\n=== {MAP} published map vs in-situ, per delta ===")
     print(per.to_string(index=False))
     print(f"\nGLOBAL: n={glob['n']} pearson={glob['pearson']} bias={glob['bias']} rmse={glob['rmse']} t/ha")
     print(f"median within-delta pearson={glob['median_within_delta_pearson']}, "
@@ -127,7 +173,7 @@ def main():
     print("\n=== overlap with the map's training locations ===")
     print(json.dumps({k: v for k, v in overlap.items() if k != "per_delta_independent"}, indent=1))
     print(per_ind.to_string(index=False))
-    print("\nwrote data/processed/published_map_test.json")
+    print(f"\nwrote data/processed/published_map_test{suffix}.json")
 
 
 if __name__ == "__main__":

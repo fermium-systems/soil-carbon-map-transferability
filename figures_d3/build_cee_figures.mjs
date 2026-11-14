@@ -16,6 +16,7 @@ const C = JSON.parse(readFileSync("../data/processed/figure_data_cee.json", "utf
 const T1 = JSON.parse(readFileSync("../data/processed/tier1_inventory.json", "utf8"));
 const FS = JSON.parse(readFileSync("../data/processed/fewshot_calibration.json", "utf8"));
 const PM = JSON.parse(readFileSync("../data/processed/published_map_test.json", "utf8"));
+const PM23 = JSON.parse(readFileSync("../data/processed/published_map_test_maxwell2023.json", "utf8"));
 // Two finishes from one code path: FIG_STYLE=subtle (submission, default) or showcase
 // (talks, cover letter, press). Every effect is pure vector: shadows are stacked offset
 // translucent copies, fades are stacked translucent bands (rsvg-convert rasterises SVG
@@ -231,7 +232,7 @@ function fig2() {
   hline(ga, 20, aw - 6, split, MUTE, "2,1.5", 0.5);
 
   // shared drawing for b and c
-  function dotPanel(x0, w, letterTxt, dom_, xlab, valKey, ciKey, phKey, phCiKey) {
+  function dotPanel(x0, w, letterTxt, dom_, xlab, valKey, ciKey, phKey, phCiKey, concKey) {
     const p = { l: 8, r: 8 };
     letter(svg, x0 - 4, 9, letterTxt);
     const g = svg.append("g").attr("transform", `translate(${x0},0)`);
@@ -243,11 +244,16 @@ function fig2() {
     G.forEach(r => {
       const yc = y(r.key) + y.bandwidth() / 2, col = colOf(r);
       const clip = v => Math.max(dom_[0], v);
-      const off = r[phKey] !== undefined ? -2 : 0;
+      const off = (r[phKey] !== undefined || (concKey && r[concKey] !== undefined)) ? -2 : 0;
       if (ciKey && r[ciKey]) g.append("line").attr("x1", xs(clip(r[ciKey][0]))).attr("x2", xs(r[ciKey][1])).attr("y1", yc + off).attr("y2", yc + off).attr("stroke", col).attr("stroke-width", 0.8);
       dropShadow(g, s => s.append("circle").attr("cx", xs(clip(r[valKey]))).attr("cy", yc + off).attr("r", 2.5), 0.55);
       g.append("circle").attr("cx", xs(clip(r[valKey]))).attr("cy", yc + off).attr("r", 2.5).attr("fill", col).attr("stroke", "white").attr("stroke-width", 0.35);
       if (r[valKey] < dom_[0]) txt(g, xs(dom_[0]) + 5, yc + off + 2.2, d3.format("+.2f")(r[valKey]).replace("-", "–"), { size: FS_S, color: MUTE });
+      if (concKey && r[concKey] !== undefined) {           // same cores, carbon concentration
+        const cv = Math.max(dom_[0], r[concKey]);
+        g.append("circle").attr("cx", xs(cv)).attr("cy", yc + 2.5).attr("r", 2.2).attr("fill", "white").attr("stroke", col).attr("stroke-width", 0.8);
+        if (r[concKey] < dom_[0]) txt(g, xs(dom_[0]) + 5, yc + 4.7, d3.format("+.2f")(r[concKey]).replace("-", "–"), { size: FS_S, color: MUTE });
+      }
       if (r[phKey] !== undefined) {
         if (phCiKey) g.append("line").attr("x1", xs(r[phCiKey][0])).attr("x2", xs(r[phCiKey][1])).attr("y1", yc + 2.5).attr("y2", yc + 2.5).attr("stroke", PAL.brown).attr("stroke-width", 0.5).attr("stroke-dasharray", "1.5,1");
         g.append("path").attr("d", d3.symbol(d3.symbolDiamond, 14)()).attr("transform", `translate(${xs(r[phKey])},${yc + 2.5})`).attr("fill", "white").attr("stroke", PAL.brown).attr("stroke-width", 0.7);
@@ -257,12 +263,14 @@ function fig2() {
     lg.append("circle").attr("cx", 2.5).attr("cy", -1.5).attr("r", 2.3).attr("fill", HOLD);
     txt(lg, 7, 0.7, "carbon", { size: FS_S });
     lg.append("path").attr("d", d3.symbol(d3.symbolDiamond, 14)()).attr("transform", "translate(35,-1.5)").attr("fill", "white").attr("stroke", PAL.brown).attr("stroke-width", 0.7);
-    txt(lg, 40, 0.7, "pH, same profiles", { size: FS_S });
+    txt(lg, 40, 0.7, "pH", { size: FS_S });
+    lg.append("circle").attr("cx", 57).attr("cy", -1.5).attr("r", 2.1).attr("fill", "white").attr("stroke", FAIL).attr("stroke-width", 0.8);
+    txt(lg, 62, 0.7, "concentration", { size: FS_S });
     return g;
   }
   const bw = (W - aw - 14) / 2;
-  dotPanel(aw + 14, bw, "b", [-0.4, 1], "held-out R² of the regional mean (level)", "level_r2", null, "ph_level_r2", null);
-  dotPanel(aw + 18 + bw, bw, "c", [-0.4, 1], "held-out within-region r (pattern)", "pattern_r", "pattern_ci", "ph_pattern_r", "ph_pattern_ci");
+  dotPanel(aw + 14, bw, "b", [-0.4, 1], "held-out R² of the regional mean (level)", "level_r2", null, "ph_level_r2", null, "conc_level_r2");
+  dotPanel(aw + 18 + bw, bw, "c", [-0.4, 1], "held-out within-region r (pattern)", "pattern_r", "pattern_ci", "ph_pattern_r", "ph_pattern_ci", "conc_pattern_r");
   save(dom, "cee_fig2");
 }
 
@@ -321,11 +329,17 @@ function fig3() {
     const [dx, dy, an] = LAB[d.delta_id] || [rsz(d.n) + 2, 2.2, "start"];
     txt(gb, cx + dx, cy + dy, (DELTA_NAME[d.delta_id] || d.delta_id).split(" ")[0], { size: FS_S, color: MUTE, halo: true, anchor: an });
   });
+  PM23.per_delta.forEach(d => {                     // 2020 map of Maxwell et al. (2023), same cores
+    gb.append("path").attr("d", d3.symbol(d3.symbolDiamond, 18)()).attr("transform", `translate(${xs(d.obs_med)},${ys(d.map_med)})`)
+      .attr("fill", PAL.brown).attr("stroke", "white").attr("stroke-width", 0.4);
+  });
   const lB = gb.append("g").attr("transform", `translate(${pb.l + 6},${pb.t + 4})`);
   lB.append("circle").attr("cx", 2.5).attr("cy", -1.5).attr("r", 2.3).attr("fill", HOLD);
   txt(lB, 7, 0.7, "delta (area proportional to cores)", { size: FS_S });
   lB.append("circle").attr("cx", 2.5).attr("cy", 6.5).attr("r", 2.3).attr("fill", "white").attr("stroke", HOLD).attr("stroke-width", 0.8);
   txt(lB, 7, 8.7, "most cores within 1 km of map training", { size: FS_S });
+  lB.append("path").attr("d", d3.symbol(d3.symbolDiamond, 18)()).attr("transform", "translate(2.5,14.5)").attr("fill", PAL.brown);
+  txt(lB, 7, 16.7, "2020 map (Maxwell et al. 2023)", { size: FS_S });
 
   // ---- c: few-shot
   const cy0 = bh + 10, ch = H - cy0, pcm = { l: 30, r: 8, t: 10, b: 26 };

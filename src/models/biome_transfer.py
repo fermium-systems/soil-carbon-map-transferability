@@ -61,6 +61,22 @@ def build_labels(habitat, target_cm):
     return lab
 
 
+def ccn_concentration(habitat, target_cm):
+    """Thickness-weighted mean organic-carbon concentration (g/kg) over 0-target_cm per CCN
+    core, from the same cleaned layers and the same coverage rule as the stock. It drops
+    bulk density, so it is the like-for-like quantity of the WoSIS mineral-soil target."""
+    cores = pd.read_csv(RAW / "CCN_cores.csv", low_memory=False)
+    ds = pd.read_csv(RAW / "CCN_depthseries.csv", low_memory=False)
+    ids = cores.loc[cores["habitat"].astype(str).str.lower() == habitat.lower(), "core_id"]
+    ds = L.clean_layers(ds[ds["core_id"].isin(ids)].copy())
+    top = ds.depth_min.clip(upper=target_cm); bot = ds.depth_max.clip(upper=target_cm)
+    ds = ds.assign(dz=(bot - top).clip(lower=0)); ds = ds[ds.dz > 0]
+    g = ds.assign(w=ds.fC * ds.dz).groupby("core_id").agg(w=("w", "sum"), dz=("dz", "sum"),
+                                                          cov=("depth_max", "max"))
+    g = g[g["cov"].clip(upper=target_cm) >= 0.8 * target_cm]
+    return (1000.0 * g.w / g.dz).rename("conc").reset_index()
+
+
 def load_external(habitat, target_cm):
     """Label tables for biomes outside CCN, already integrated to 0-30 / 0-100 cm stocks."""
     if habitat == "permafrost":
@@ -201,7 +217,7 @@ def main():
     ap.add_argument("--model", choices=["histgb", "ridge"], default="histgb")
     ap.add_argument("--tag", default="", help="suffix for output files")
     ap.add_argument("--stratum", default=None, help="wosis_classed only: keep one wetness stratum")
-    ap.add_argument("--target", choices=["soc", "ph", "clay", "stock"], default="soc",
+    ap.add_argument("--target", choices=["soc", "ph", "clay", "stock", "conc"], default="soc",
                     help="wosis_classed only: 'ph'/'clay' run the non-carbon controls on the same "
                          "profiles, 'stock' the 0-30 cm carbon stock of those with bulk density")
     ap.add_argument("--subsample", type=int, default=0,
@@ -229,6 +245,8 @@ def main():
         df = add_geomorphic(df); df = add_tidal(df)
     if a.stratum:
         df = df[df.stratum == a.stratum].reset_index(drop=True)
+    if a.target == "conc":                           # CCN habitats: concentration on the stock's cores
+        df = df.merge(ccn_concentration(a.habitat, a.target_cm), on="core_id", how="left")
     if a.target in ("clay", "stock") and a.target not in df.columns:
         sys.path.insert(0, str(ROOT / "src" / "models"))
         import terrestrial_test as T

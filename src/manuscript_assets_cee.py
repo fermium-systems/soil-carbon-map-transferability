@@ -14,7 +14,8 @@ import statistics as st
 
 ROOT = Path(__file__).resolve().parents[1]
 PROC = ROOT / "data/processed"
-OUT = ROOT / "RewriteCEE/tables"
+import os
+OUT = ROOT / os.environ.get("MDBC_BUILD", "RewriteCEE") / "tables"   # RewriteGCB for the GCB build
 
 
 def load(name):
@@ -30,7 +31,9 @@ def ci(c):
 
 
 def foot(ncol, lines):
-    return "".join(f"\\multicolumn{{{ncol}}}{{@{{}}p{{0.97\\linewidth}}@{{}}}}{{\\footnotesize {l}}}\\\\\n" for l in lines)
+    """All note lines as one paragraph, so LaTeX wraps them instead of breaking at the source lines."""
+    text = " ".join(l.strip() for l in lines)
+    return f"\\multicolumn{{{ncol}}}{{@{{}}p{{0.97\\linewidth}}@{{}}}}{{\\footnotesize {text}}}\\\\\n"
 
 
 def wrap(cols, head, rows, ncol, notes):
@@ -84,18 +87,26 @@ def tab_variance_cee():
         order.insert(2, ("well_drained_clay", "Well-drained, clay"))
     except FileNotFoundError:
         pass
+    fixed = {}
+    for f in ("variance_partition_alpha10.json", "variance_partition_wetness_alpha10.json"):
+        try:
+            fixed.update({r["biome"]: r["r2_between_regions"] for r in load(f)["rows"]})
+        except FileNotFoundError:
+            pass
     rows = []
     for k, lab in order:
         r = vp[k]
+        pv = r.get("r2_between_p")
         rows.append(f"{lab} & {r['n_regions']} & {100 * r['between_regions']:.0f} & {100 * r['between_sites_within']:.0f} & "
-                    f"{100 * r['replicate']:.0f} & {f2(r['r2_between_regions'])} \\\\")
+                    f"{100 * r['replicate']:.0f} & {f2(r['r2_between_regions'])} & {'n/a' if pv is None else f'{pv:.3f}'} & {f2(fixed.get(k))} \\\\")
         if k == "fluvic_ph" or k == "terrestrial_conc":
             rows.append("\\midrule")
-    head = ("System & Regions & \\multicolumn{3}{c}{Share of variance (\\%)} & $R^2$ of region mean \\\\\n"
-            " & & regions & sites & replicates & (held-out region) \\\\")
-    return wrap("lrrrrr", head, rows, 6, [
+    head = ("System & Regions & \\multicolumn{3}{c}{Share of variance (\\%)} & $R^2$ of region mean & $P$ & $R^2$, penalty \\\\\n"
+            " & & regions & sites & replicates & (held-out region) & & fixed at 10 \\\\")
+    return wrap("lrrrrrrr", head, rows, 8, [
         "Nested variance components of the log target. Region means predicted from region-mean covariates by leave-one-region-out",
-        "ridge regression. The random WoSIS subsample (all drainage classes) is the mineral-soil set of Supplementary Table 1."])
+        "ridge regression with the penalty chosen inside each training fold; $P$ from 199 permutations of the region means.",
+        "The random WoSIS subsample (all drainage classes) is the mineral-soil set of Supplementary Table 1."])
 
 
 def tab_sensitivity_cee():
@@ -139,6 +150,68 @@ def tab_publishedmap_cee():
         f"within 1\\,km of a point of the map's own training compilation ({100 * ov['share_within_100m']:.0f}\\% lie within 100\\,m). $^{{*}}$median of $|$per-delta bias$|$."])
 
 
+def tab_concentration():
+    """Concentration control: the carbon-dense systems on carbon concentration of the same cores."""
+    vs = {r["biome"]: r for r in load("variance_partition.json")["rows"]}
+    vc = {r["biome"].replace("_conc", ""): r for r in load("variance_partition_conc.json")["rows"]}
+    rows = []
+    for k, lab, d in (("mangrove", "Mangrove", 100), ("marsh", "Salt marsh", 30), ("seagrass", "Seagrass", 30)):
+        for kind, tag, v in (("stock", "", vs[k]), ("concentration", "_conc", vc[k])):
+            sm = load(f"biome_{k}_d{d}{tag}_results.json")["summary"]
+            rows.append(f"{lab if kind == 'stock' else ''} & {kind} & {sm['n_cores']:,} & {sm['n_regions']} & "
+                        f"{sm['t1_random_r2']:.2f} & {f2(sm['loro_median_pearson'])} {ci(sm['loro_median_pearson_ci'])} & "
+                        f"{f2(v['r2_between_regions'])} ({v['r2_between_p']:.3f}) \\\\")
+    head = ("System & Target & Cores & Regions & Random-CV & Within-region $r$, held-out & $R^2$ of region mean \\\\\n"
+            " & & & & $R^2$ & region (95\\% CI) & ($P$) \\\\")
+    return wrap("llrrrlr", head, rows, 7, [
+        "Concentration is the thickness-weighted organic-carbon concentration (g\\,kg$^{-1}$) over the depth of the stock (0--100\\,cm mangrove,",
+        "0--30\\,cm salt marsh and seagrass), from the same cleaned layers and cores, so bulk density is removed from the target. Mineral soils",
+        "are evaluated on concentration throughout. Region-mean $R^2$ as in Supplementary Table~\\ref{stab:variance}."])
+
+
+def tab_publishedmap23():
+    """The 2020 mangrove map of Maxwell et al. (2023) beside the v1.2 update, per delta."""
+    a, b = load("published_map_test.json"), load("published_map_test_maxwell2023.json")
+    names = {d["id"]: d["name"] for d in load("figure_data.json")["deltas"]}
+    B = {d["delta_id"]: d for d in b["per_delta"]}
+    rows = []
+    for d in a["per_delta"]:
+        e = B.get(d["delta_id"])
+        rows.append(f"{names.get(d['delta_id'], d['delta_id'])} & {d['n']:.0f} & {d['obs_med']:.0f} & "
+                    f"{d['map_med']:.0f} & {('%+.0f' % d['bias']).replace('-', '$-$')} & {f2(d['pearson'])} & "
+                    f"{e['map_med']:.0f} & {('%+.0f' % e['bias']).replace('-', '$-$')} & {f2(e['pearson'])} \\\\")
+    ga, gb = a["global"], b["global"]
+    rows.append("\\midrule")
+    rows.append(f"\\textbf{{All deltas}} & {ga['n']} & & & {ga['median_abs_bias']:.0f}$^{{*}}$ & {f2(ga['median_within_delta_pearson'])} & & "
+                f"{gb['median_abs_bias']:.0f}$^{{*}}$ & {f2(gb['median_within_delta_pearson'])} \\\\")
+    rows.append(f"Cores $>$1\\,km from training & {a['training_overlap']['n_independent']} & & & & "
+                f"{f2(a['training_overlap']['median_within_delta_pearson_independent'])} & & & "
+                f"{f2(b['training_overlap']['median_within_delta_pearson_independent'])} \\\\")
+    head = ("Delta & $n$ & Cores & \\multicolumn{3}{c}{v1.2 update, 2000--2002} & \\multicolumn{3}{c}{Maxwell et al. 2023, 2020} \\\\\n"
+            " & & (Mg\\,ha$^{-1}$) & map & bias & $r$ & map & bias & $r$ \\\\")
+    return wrap("lrrrrrrrr", head, rows, 9, [
+        "Median stocks and mean bias in Mg\\,C\\,ha$^{-1}$ (0--100\\,cm); $r$ is the within-delta correlation. v1.2: Zenodo 7727569, mean layer; 2020 map:",
+        "Zenodo 7729492, soc.tha mean layer, read tile by tile. The 2020 map releases no training points, so distance to training uses the",
+        "compilation released with v1.2 as a proxy. $^{*}$median of $|$per-delta bias$|$."])
+
+
+def tab_marshmap():
+    """The global tidal-marsh map of Maxwell et al. (2024) against the salt-marsh cores, per region."""
+    m = load("published_marsh_map_test.json")
+    rows = [f"{r['region_id'].replace('region_', 'Region ')} & {r['n']:.0f} & {r['obs_med']:.0f} & {r['map_med']:.0f} & "
+            f"{('%+.0f' % r['bias']).replace('-', '$-$')} & {f2(r['pearson_log'])} \\\\" for r in m["per_region"]]
+    rows.append("\\midrule")
+    rows.append(f"\\textbf{{All regions}} & {m['n_with_value']} & & & {m['median_abs_region_bias']:.0f}$^{{*}}$ & "
+                f"{f2(m['median_within_region_pearson_log'])} \\\\")
+
+    head = ("Region & $n$ & Cores & Map & Bias & $r$ within \\\\\n & & \\multicolumn{3}{c}{(Mg\\,C\\,ha$^{-1}$, 0--30\\,cm)} & region \\\\")
+    return wrap("lrrrrr", head, rows, 6, [
+        f"Predicted 0--30\\,cm layer (pred0) of Zenodo 17631101 version 2 at the salt-marsh cores of the 250\\,km regions; {m['n_from_neighbour']} cores off the",
+        f"30\\,m marsh mask take the nearest valid pixel within {m['search_px']} pixels. $r$ on log stocks, regions with at least five cores. The map was",
+        "trained on the MarSOC compilation and the Coastal Carbon Library, the source of these cores, so the comparison is in sample and does",
+        f"not test transfer. Spearman correlation of region medians, map against cores: {f2(m['region_median_spearman'])}. $^{{*}}$median of $|$per-region bias$|$."])
+
+
 def tab_tier1_soiltype():
     s = load("tier1_inventory.json")["summary"]
     rows = [f"Aggregated default, 386 t\\,C\\,ha$^{{-1}}$ (as reported) & {s['sum_tier1_TgC'] / 1000:.2f} & {s['sum_observed_TgC'] / 1000:.2f} & "
@@ -156,7 +229,9 @@ def tab_tier1_soiltype():
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, fn in [("tab_gradient", tab_gradient), ("tab_variance_cee", tab_variance_cee),
+    for name, fn in [("tab_concentration", tab_concentration), ("tab_publishedmap23", tab_publishedmap23),
+                     ("tab_marshmap", tab_marshmap),
+                     ("tab_gradient", tab_gradient), ("tab_variance_cee", tab_variance_cee),
                      ("tab_sensitivity_cee", tab_sensitivity_cee), ("tab_publishedmap_cee", tab_publishedmap_cee),
                      ("tab_tier1_soiltype", tab_tier1_soiltype)]:
         (OUT / f"{name}.tex").write_text(fn())

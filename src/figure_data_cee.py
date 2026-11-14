@@ -8,7 +8,8 @@ Gathers, without recomputing anything, the numbers the three main figures draw:
   gradient  per stratum along the wetness order (well-drained, hydromorphic, fluvic WoSIS
             profiles, then mangrove, salt marsh, seagrass, permafrost): the variance
             partition, the held-out R2 of the regional mean and the within-region r, for
-            carbon and, in the WoSIS strata, pH
+            carbon and, in the WoSIS strata, pH; for mangrove, salt marsh and seagrass also the
+            same quantities on carbon concentration of the same cores (concentration control)
 Inputs are the result JSONs of biome_transfer.py, wetness_gradient.py, variance_partition.py
 and manuscript_assets.py. Output: data/processed/figure_data_cee.json.
 """
@@ -54,6 +55,9 @@ def main():
              ("fluvic", "Fluvic", "wosis"), ("mangrove", "Mangrove", "dense"),
              ("marsh", "Salt marsh", "dense"), ("seagrass", "Seagrass", "dense"),
              ("permafrost", "Permafrost", "dense")]
+    conc = {r["biome"].replace("_conc", ""): r for r in load("variance_partition_conc.json")["rows"]}
+    conc_r = {k: load(f"biome_{k}_d{d}_conc_results.json")["summary"]
+              for k, d in (("mangrove", 100), ("marsh", 30), ("seagrass", 30))}
     gradient = []
     for key, lab, src in order:
         v = vp[key]
@@ -68,6 +72,10 @@ def main():
         else:
             b = dense[key]
             row.update(pattern_r=b["median_r"], pattern_ci=b["ci"])
+            if key in conc:                       # same cores on carbon concentration (no bulk density)
+                row.update(conc_level_r2=conc[key]["r2_between_regions"],
+                           conc_pattern_r=conc_r[key]["loro_median_pearson"],
+                           conc_pattern_ci=conc_r[key]["loro_median_pearson_ci"])
         gradient.append(row)
 
     out = dict(systems=systems, controls=controls, gradient=gradient)

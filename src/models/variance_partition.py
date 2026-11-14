@@ -12,7 +12,8 @@ is partitioned into three nested components:
 using nested one-way estimators (sites within regions, cores within sites). Two further
 numbers say how much of the first two components the 28 covariates can explain:
   R2_between   R2 of region means predicted from region-mean covariates by a
-               leave-one-region-out ridge (how well the level transfers)
+               leave-one-region-out ridge whose penalty is chosen inside each training
+               fold, with a permutation P value (how well the level transfers)
   R2_within    median over regions of the site-grouped, within-region cross-validated
                R2 of the gradient-boosting model fitted inside that region only (how well
                the covariates resolve pattern where the relationship is local)
@@ -60,12 +61,44 @@ def nested_components(y, region, site):
                 total_var=tot)
 
 
+ALPHAS = (0.3, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0)
+
+
+def _loo_pred(Z, y, alpha):
+    n = len(y); pred = np.empty(n)
+    for i in range(n):
+        tr = np.arange(n) != i
+        pred[i] = Ridge(alpha=alpha).fit(Z[tr], y[tr]).predict(Z[i:i + 1])[0]
+    return pred
+
+
+def level_r2(Xm, yv, alpha=None, return_pred=False):
+    """Leave-one-region-out R2 of region means. Features are standardised over all region
+    means (X only, no outcome). With alpha None the ridge penalty is chosen for each held-out
+    region by leave-one-out error on the remaining regions only, so no held-out outcome
+    informs it; a number fixes the penalty. Returns (R2, median chosen penalty)."""
+    Z = (Xm - Xm.mean(0)) / (Xm.std(0) + 1e-9)
+    if alpha is not None:
+        pred = _loo_pred(Z, yv, alpha)
+        return (float(r2_score(yv, pred)), float(alpha)) + ((pred,) if return_pred else ())
+    n = len(yv); pred = np.empty(n); chosen = []
+    for i in range(n):
+        tr = np.arange(n) != i
+        best = min(ALPHAS, key=lambda al: float(np.mean((_loo_pred(Z[tr], yv[tr], al) - yv[tr]) ** 2)))
+        chosen.append(best)
+        pred[i] = Ridge(alpha=best).fit(Z[tr], yv[tr]).predict(Z[i:i + 1])[0]
+    return (float(r2_score(yv, pred)), float(np.median(chosen))) + ((pred,) if return_pred else ())
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--tables", nargs="*", default=None,
                     help="name=training.parquet pairs replacing the default biome list")
     ap.add_argument("--out", default="variance_partition.json")
+    ap.add_argument("--alpha", type=float, default=None,
+                    help="fix the ridge penalty for the regional level (default: nested choice)")
+    ap.add_argument("--n-perm", type=int, default=199, help="permutations for the level P value")
     a = ap.parse_args()
     tables = [tuple(t.split("=", 1)) for t in a.tables] if a.tables else TABLES
     feats = [c for c in pd.read_parquet(PROC / "soc_training.parquet").columns
@@ -80,17 +113,19 @@ def main():
             df["y"] = np.log1p(df.soc_0_100_Mgha)
         site = S.site_groups(df); region = df.region_id.to_numpy(); y = df.y.to_numpy()
         comp = nested_components(y, region, site)
-        # R2 of region means from region-mean covariates, leave-one-region-out ridge
+        # R2 of region means from region-mean covariates, leave-one-region-out ridge with the
+        # penalty chosen inside each training fold (nested), and a permutation P value
         X = df[feats].to_numpy(float)
         rm = pd.DataFrame(X).groupby(region).mean(); ym = pd.Series(y).groupby(region).mean()
         Xm, yv = rm.to_numpy(), ym.to_numpy()
         Xm = np.where(np.isnan(Xm), np.nanmean(Xm, 0), Xm)
-        mu, sd = Xm.mean(0), Xm.std(0) + 1e-9
-        pred = np.empty(len(yv))
-        for i in range(len(yv)):
-            tr = np.arange(len(yv)) != i
-            m = Ridge(alpha=10.0).fit((Xm[tr] - mu) / sd, yv[tr]); pred[i] = m.predict(((Xm[i] - mu) / sd)[None])[0]
-        r2_between = float(r2_score(yv, pred)) if len(yv) > 3 else np.nan
+        if len(yv) > 3:
+            r2_between, alpha_med = level_r2(Xm, yv, a.alpha)
+            rng = np.random.default_rng(0)
+            null = [level_r2(Xm, rng.permutation(yv), a.alpha)[0] for _ in range(a.n_perm)]
+            p_between = (1 + sum(v >= r2_between for v in null)) / (a.n_perm + 1)
+        else:
+            r2_between, alpha_med, p_between = np.nan, np.nan, np.nan
         # within-region site-grouped CV R2 per region (model fitted inside the region only)
         r2w = []
         for r in np.unique(region):
@@ -105,6 +140,7 @@ def main():
         rows.append(dict(biome=name, n=int(len(df)), n_regions=int(len(np.unique(region))),
                          **{k: round(v, 3) for k, v in comp.items()},
                          r2_between_regions=round(r2_between, 3),
+                         r2_between_alpha=alpha_med, r2_between_p=(round(p_between, 3) if p_between == p_between else None),
                          r2_within_region_median=(round(float(np.median(r2w)), 3) if r2w else None),
                          n_regions_within=len(r2w)))
         print(rows[-1], flush=True)
