@@ -227,10 +227,75 @@ def tab_tier1_soiltype():
         "disaggregated). The soil-type split assigns each country's estuarine share of mangrove extent (Zhang et al. 2024) to the mineral default."])
 
 
+def tab_footprint():
+    """Sampling-footprint control: coastal-like sampling imposed on well-drained mineral regions."""
+    p = PROC / "footprint_control.json"
+    if not p.exists():
+        return "% footprint_control.json not built\n"
+    d = load("footprint_control.json"); sp = d["spread_by_system"]
+    lab = {"mineral": "Well-drained mineral", "mangrove": "Mangrove", "marsh": "Salt marsh",
+           "seagrass": "Seagrass", "permafrost": "Permafrost"}
+    rows = [f"{lab[k]} & {v['n']:.0f} & {v['n_sites']:.0f} & {v['footprint_km']:.0f} & {v['cov_spread']:.2f} \\\\"
+            for k, v in sp.items()]
+    part1 = wrap("lrrrr", "System & Cores per region & Sites per region & Footprint (km) & Covariate spread \\\\", rows, 5, [
+        "Medians over held-out regions. Footprint, median distance of a region's cores from its median coordinate. Covariate spread,",
+        "standard deviation of each of the 28 covariates within a region divided by its standard deviation over all well-drained",
+        "mineral profiles, averaged over covariates."])
+    m = d["mineral_matched"]
+    nm = {"full": "All profiles, uncut",
+          "spread_matched": "Train and test regions cut to coastal spread",
+          "spread_matched_test_only": "Test region cut, training regions complete",
+          "size_matched_random": "Same profile counts, drawn over whole regions",
+          "radius_coastal_footprint": "Regions cut to twice the coastal footprint"}
+    rows = []
+    for k in ("full", "spread_matched", "spread_matched_test_only", "size_matched_random", "radius_coastal_footprint"):
+        v = m[k]
+        if k == "full":
+            rows.append(f"{nm[k]} & {v['n_regions']} & {f2(v['median_r'])} {ci(v['ci'])} & -- & {f2(v.get('level_r2'))} \\\\")
+        else:
+            nreg = sorted(x["n_regions"] for x in v["draws"]); nr = f"{nreg[0]}--{nreg[-1]}"
+            rows.append(f"{nm[k]} & {nr} & {f2(v['median_r'])} [{f2(v['range'][0])}, {f2(v['range'][1])}] & "
+                        f"{v['n_draws_ci_above_zero']}/{len(v['draws'])} & {'n/a' if nreg[-1] < 10 else f2(v['median_level_r2'])} \\\\")
+    s = d["marsh_without_north_america"]["retrained_without_NAm"]
+    rows.append("\\midrule")
+    rows.append(f"Salt marsh without North American cores & {s['n_regions']} & {f2(s['median_r'])} {ci(s['ci'])} & -- & {f2(s['level_r2'])} \\\\")
+    dose = d["dose_response"]
+    part2 = wrap("lrlrr", "Benchmark & Regions & Within-region $r$ & Draws with CI $>0$ & Level $R^2$ \\\\", rows, 5, [
+        f"Ten random draws per cut; within-region $r$ is the median over draws with the range of draw medians in brackets",
+        f"(bootstrap interval for single runs). Cut regions keep the profiles within the smallest radius (2 to 250\\,km) around a random",
+        f"seed profile whose covariate spread reaches the coastal median ({d['coastal_target_spread']:.2f}); regions with fewer than 12 profiles drop out.",
+        f"The twice-footprint cut leaves 3 to 9 regions and is not interpreted. Level $R^2$, held-out $R^2$ of the regional mean with the",
+        f"penalty chosen inside each training fold, for benchmarks with at least ten regions. Uncut values come from the same code as the cuts and differ slightly from the main analysis ($r$ 0.42, level $R^2$ 0.78). Across the 40 mineral regions the",
+        f"within-region $r$ was unrelated to covariate spread (Spearman $\\rho$ = {dose['spearman_rho']:.2f}, $P$ = {dose['p']:.2f})."])
+    return part1 + "\\par\\vspace{6pt}\n" + part2
+
+
+def tab_tier1_other():
+    """Salt-marsh and seagrass national medians against their IPCC Tier 1 defaults, with coverage by area."""
+    d = load("tier1_other_coverage.json")
+    rows = []
+    for h, name in (("marsh", "Tidal marsh"), ("seagrass", "Seagrass")):
+        t = d["tier1"][h]
+        for r in t["countries"]:
+            rows.append(f"{name} & {r['country']} & {r['n']} & {r['median']:.0f} [{r['ci'][0]:.0f}, {r['ci'][1]:.0f}] & "
+                        f"{t['default']:.0f} & {r['ratio']:.2f} \\\\")
+        rows.append(f"{name} & All cores & {t['n_cores']} & {t['all_cores_median']:.0f} & {t['default']:.0f} & {t['all_cores_ratio']:.2f} \\\\")
+        rows.append("\\midrule")
+    rows = rows[:-1]
+    c = d["coverage_within_250km"]
+    return wrap("llrrrr", "System & Country & Cores & Median stock [95\\% CI] & Tier 1 & Ratio \\\\", rows, 6, [
+        "0--100\\,cm stocks of cores reaching at least 80\\,cm, countries with at least twelve cores; 95\\% bootstrap interval of the median.",
+        "Tier 1 defaults from the IPCC 2013 Wetlands Supplement, Table 4.11: tidal marsh aggregated over soil types 255, seagrass (mineral",
+        "soils) 108~t\\,C\\,ha$^{-1}$. No national extents are applied, so ratios are not converted to masses. Coverage of the tested regions",
+        f"(share of extent within 250\\,km of a core in a held-out region): {100 * c['mangrove']:.0f}\\% of global mangrove area (Global Mangrove",
+        f"Watch v3, 2020) and {100 * c['well_drained_mineral_land']:.0f}\\% of ice-free land outside Greenland for well-drained mineral soils."])
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, fn in [("tab_concentration", tab_concentration), ("tab_publishedmap23", tab_publishedmap23),
-                     ("tab_marshmap", tab_marshmap),
+                     ("tab_marshmap", tab_marshmap), ("tab_footprint", tab_footprint),
+                     ("tab_tier1_other", tab_tier1_other),
                      ("tab_gradient", tab_gradient), ("tab_variance_cee", tab_variance_cee),
                      ("tab_sensitivity_cee", tab_sensitivity_cee), ("tab_publishedmap_cee", tab_publishedmap_cee),
                      ("tab_tier1_soiltype", tab_tier1_soiltype)]:
