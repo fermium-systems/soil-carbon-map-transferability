@@ -265,9 +265,31 @@ def tab_footprint():
         f"(bootstrap interval for single runs). Cut regions keep the profiles within the smallest radius (2 to 250\\,km) around a random",
         f"seed profile whose covariate spread reaches the coastal median ({d['coastal_target_spread']:.2f}); regions with fewer than 12 profiles drop out.",
         f"The twice-footprint cut leaves 3 to 9 regions and is not interpreted. Level $R^2$, held-out $R^2$ of the regional mean with the",
-        f"penalty chosen inside each training fold, for benchmarks with at least ten regions. Uncut values come from the same code as the cuts and differ slightly from the main analysis ($r$ 0.42, level $R^2$ 0.78). Across the 40 mineral regions the",
+        f"penalty chosen inside each training fold, for benchmarks with at least ten regions. Uncut values come from the same code as the cuts. Their level differs from the main analysis (0.78) because the cut runs use the 40 regions of the within-region benchmark; with all 41 regions the same code gives 0.77. Across the 40 mineral regions the",
         f"within-region $r$ was unrelated to covariate spread (Spearman $\\rho$ = {dose['spearman_rho']:.2f}, $P$ = {dose['p']:.2f})."])
     return part1 + "\\par\\vspace{6pt}\n" + part2
+
+
+def tab_reliability():
+    d = load("region_mean_reliability.json")
+    nm = dict(mineral="Well-drained mineral", mangrove="Mangrove", marsh="Salt marsh", seagrass="Seagrass",
+              permafrost="Permafrost")
+    rows = []
+    for k in ("mineral", "mangrove", "marsh", "seagrass", "permafrost"):
+        v = d[k]; t = d["mineral_thinned"].get(k)
+        th = f"{f2(t['median_level_r2'])} [{f2(t['range'][0])}, {f2(t['range'][1])}]" if t else "--"
+        rows.append(f"{nm[k]} & {v['n_regions']} & {v['median_sites']:.0f} & {v['median_eff_sites']:.1f} & "
+                    f"{v['reliability_mean']:.2f} ({v['reliability_min']:.2f}) & {f2(v['level_r2'])} & "
+                    f"{f2(v['level_r2_disattenuated'])} & {th} \\\\")
+    return wrap("lrrrrrrr", "System & Regions & Sites & Effective sites & Reliability (min) & Level $R^2$ & Disattenuated & "
+                "Mineral thinned \\\\", rows, 8, [
+        "Medians over regions for sites. Region means average cores, so effective sites are $n^2/\\sum n_k^2$ for $n$ cores in",
+        "sites holding $n_k$ cores each. Reliability, share of the variance of an observed region mean that is between-region",
+        "variance, $\\sigma^2_R/(\\sigma^2_R+\\sigma^2_S/n_\\mathrm{eff}+\\sigma^2_C/n)$, from the nested components of",
+        "Supplementary Table~\\ref{stab:variance}; mean over regions with the minimum in brackets. Disattenuated, level $R^2$",
+        "divided by mean reliability. Mineral thinned, level $R^2$ of well-drained mineral regions thinned to one profile per",
+        "site and to the median site count of that system, regions with fewer than four sites dropped; median and range",
+        "over ten draws."])
 
 
 def tab_tier1_other():
@@ -294,7 +316,7 @@ def tab_tier1_other():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, fn in [("tab_concentration", tab_concentration), ("tab_publishedmap23", tab_publishedmap23),
-                     ("tab_marshmap", tab_marshmap), ("tab_footprint", tab_footprint),
+                     ("tab_marshmap", tab_marshmap), ("tab_footprint", tab_footprint), ("tab_reliability", tab_reliability),
                      ("tab_tier1_other", tab_tier1_other),
                      ("tab_gradient", tab_gradient), ("tab_variance_cee", tab_variance_cee),
                      ("tab_sensitivity_cee", tab_sensitivity_cee), ("tab_publishedmap_cee", tab_publishedmap_cee),
