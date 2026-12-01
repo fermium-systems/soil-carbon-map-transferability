@@ -748,55 +748,64 @@ function figS3() {
 }
 
 // S4: power of the cross-biome design
-function figS4() {
+// k scales the text and the spacing that follows it (1 = journal supplement; the Research Square
+// preprint sets both panels as one 130 mm figure and uses k = 1.37 to match the text of its Figs 1-2)
+function figS4({ k = 1, name = "figS4_power" } = {}) {
   const W = TW, H = 250, { dom, svg } = svgRoot(W, H);
   const keys = ["terrestrial_conc", "mangrove", "marsh", "seagrass", "permafrost"];
-  const p = { l: 44, r: 116, t: 14, b: 34 };
+  const T = FS_T * k, S = FS_S * k;
+  const p = { l: 44 * k, r: 116 * k, t: 14, b: 34 * k };
   const x = d3.scaleLinear().domain([0, 0.6]).range([p.l, W - p.r]);
   const y = d3.scaleLinear().domain([0, 1]).range([H - p.b, p.t]);
   const g = svg.append("g");
-  axis(g.append("g").attr("transform", `translate(0,${H - p.b})`), d3.axisBottom(x).ticks(7).tickSize(2.5).tickPadding(2).tickFormat(d3.format(".1f")));
-  axis(g.append("g").attr("transform", `translate(${p.l},0)`), d3.axisLeft(y).ticks(6, "%").tickSize(2.5).tickPadding(2));
-  txt(g, (p.l + W - p.r) / 2, H - p.b + 17, "true within-region correlation simulated", { anchor: "middle" });
-  ylabel(g, 12, (y.range()[0] + y.range()[1]) / 2, "probability of detecting it");
+  axis(g.append("g").attr("transform", `translate(0,${H - p.b})`), d3.axisBottom(x).ticks(7).tickSize(2.5).tickPadding(2).tickFormat(d3.format(".1f")), { size: T });
+  axis(g.append("g").attr("transform", `translate(${p.l},0)`), d3.axisLeft(y).ticks(6, "%").tickSize(2.5).tickPadding(2), { size: T });
+  txt(g, (p.l + W - p.r) / 2, H - p.b + 17 * k, "true within-region correlation simulated", { anchor: "middle", size: T });
+  txt(g, 12 * k, (y.range()[0] + y.range()[1]) / 2, "probability of detecting it", { anchor: "middle", rotate: -90, size: T });
   hline(g, p.l, W - p.r, y(0.8), MUTE, "2,1.5", 0.5);
-  txt(g, p.l + 3, y(0.8) - 3, "80%", { size: FS_S, color: MUTE });
+  txt(g, p.l + 3, y(0.8) - 3, "80%", { size: S, color: MUTE });
   const col = { terrestrial_conc: PAL.charcoal, mangrove: FAIL, marsh: PAL.amber, seagrass: PAL.brown, permafrost: PAL.mid };
-  keys.forEach((k, i) => {
-    const d = PW[k]; if (!d) return;
+  keys.forEach((key, i) => {
+    const d = PW[key]; if (!d) return;
     const pts = Object.entries(d.power_curve).map(([r, pw]) => [+r, pw]).sort((a, b) => a[0] - b[0]);
     g.append("path").attr("d", d3.line().x(d => x(d[0])).y(d => y(d[1]))(pts))
-      .attr("fill", "none").attr("stroke", col[k]).attr("stroke-width", k === "mangrove" ? 1.4 : 1).attr("stroke-linecap", "round");
+      .attr("fill", "none").attr("stroke", col[key]).attr("stroke-width", key === "mangrove" ? 1.4 : 1).attr("stroke-linecap", "round");
     if (d.half_ceiling != null && d.power_at_half_ceiling != null) {
       g.append("circle").attr("cx", x(d.half_ceiling)).attr("cy", y(d.power_at_half_ceiling)).attr("r", 2.2)
-        .attr("fill", col[k]).attr("stroke", "white").attr("stroke-width", 0.5);
+        .attr("fill", col[key]).attr("stroke", "white").attr("stroke-width", 0.5);
     }
-    const yy = p.t + 4 + i * 15;
-    g.append("line").attr("x1", W - p.r + 8).attr("x2", W - p.r + 18).attr("y1", yy - 2).attr("y2", yy - 2).attr("stroke", col[k]).attr("stroke-width", k === "mangrove" ? 1.4 : 1);
-    txt(g, W - p.r + 21, yy, BIOME_LABEL[k], { size: FS_S });
-    txt(g, W - p.r + 21, yy + 7, `half ceiling ${d3.format(".2f")(d.half_ceiling)}: ${Math.round(d.power_at_half_ceiling * 100)}%`, { size: FS_S, color: MUTE });
+    const yy = p.t + 4 + i * 15 * k;
+    g.append("line").attr("x1", W - p.r + 8).attr("x2", W - p.r + 18).attr("y1", yy - 2).attr("y2", yy - 2).attr("stroke", col[key]).attr("stroke-width", key === "mangrove" ? 1.4 : 1);
+    txt(g, W - p.r + 21, yy, BIOME_LABEL[key], { size: S });
+    txt(g, W - p.r + 21, yy + 7 * k, `half ceiling ${d3.format(".2f")(d.half_ceiling)}: ${Math.round(d.power_at_half_ceiling * 100)}%`, { size: S, color: MUTE });
   });
-  txt(g, p.l + 6, H - p.b - 6, "filled point: power at half that biome's replicate ceiling", { size: FS_S, color: MUTE });
-  save(dom, "figS4_power");
+  if (k === 1) txt(g, p.l + 6, H - p.b - 6, "filled point: power at half that biome's replicate ceiling", { size: S, color: MUTE });
+  else {                                   // enlarged: the note would sit on the curves, so it goes under the legend
+    const y0 = p.t + 4 + keys.length * 15 * k + 4 * k;
+    ["filled point: power at half", "that biome's replicate ceiling"].forEach((s, j) =>
+      txt(g, W - p.r + 8, y0 + j * 7.5 * k, s, { size: S, color: MUTE }));
+  }
+  save(dom, name);
 }
 
 // S5: the cross-biome ranking under four variants of the design
-function figS5() {
-  const W = TW, H = 260, { dom, svg } = svgRoot(W, H);
+function figS5({ k = 1, name = "figS5_sensitivity" } = {}) {
+  const W = TW, H = k === 1 ? 260 : Math.round(260 * k * 1.12), { dom, svg } = svgRoot(W, H);   // taller when enlarged, so the 1-5 row numbers stay apart
+  const T = FS_T * k, S = FS_S * k;
   const order = ["terrestrial_conc", "terrestrial_stock", "mangrove", "marsh", "seagrass", "permafrost"];
   const variants = [["base", "base design"], ["r150", "150 km regions"], ["r500", "500 km regions"],
                     ["climate", "climate covariates only"], ["ridge", "ridge regression"]];
-  const p = { l: 96, r: 10, t: 24, b: 34 };
+  const p = { l: 96 * k, r: 10, t: 24 * k, b: 34 * k };
   const yB = d3.scaleBand().domain(order).range([p.t, H - p.b]).padding(0.25);
   const yV = d3.scaleBand().domain(variants.map(v => v[0])).range([0, yB.bandwidth()]).padding(0.25);
   const x = d3.scaleLinear().domain([-0.6, 0.8]).range([p.l, W - p.r]);
   const g = svg.append("g");
-  axis(g.append("g").attr("transform", `translate(0,${H - p.b})`), d3.axisBottom(x).ticks(8).tickSize(2.5).tickPadding(2).tickFormat(d3.format("+.1f")));
-  txt(g, (p.l + W - p.r) / 2, H - p.b + 17, "within-region correlation, held out (95% CI)", { anchor: "middle" });
+  axis(g.append("g").attr("transform", `translate(0,${H - p.b})`), d3.axisBottom(x).ticks(8).tickSize(2.5).tickPadding(2).tickFormat(d3.format("+.1f")), { size: T });
+  txt(g, (p.l + W - p.r) / 2, H - p.b + 17 * k, "within-region correlation, held out (95% CI)", { anchor: "middle", size: T });
   g.append("line").attr("x1", x(0)).attr("x2", x(0)).attr("y1", p.t - 6).attr("y2", H - p.b).attr("stroke", AXIS).attr("stroke-width", 0.6);
   order.forEach((b, bi) => {
     if (bi % 2 === 0) g.append("rect").attr("x", p.l).attr("y", yB(b) - 2).attr("width", W - p.r - p.l).attr("height", yB.bandwidth() + 4).attr("fill", "#F5F5F5");
-    txt(g, p.l - 12, yB(b) + yB.bandwidth() / 2 + 2.2, BIOME_LABEL[b], { anchor: "end", size: FS_S });
+    txt(g, p.l - 12 * k, yB(b) + yB.bandwidth() / 2 + 2.2 * k, BIOME_LABEL[b], { anchor: "end", size: S });
     variants.forEach(([v]) => {
       const row = BS.rows.find(r => r.biome === b && r.variant === v);
       if (!row) return;
@@ -807,16 +816,22 @@ function figS5() {
       g.append("circle").attr("cx", x(row.r)).attr("cy", yy).attr("r", 1.9).attr("fill", col).attr("stroke", "white").attr("stroke-width", 0.35);
     });
   });
-  const lg = svg.append("g").attr("transform", `translate(${p.l},12)`);
+  const lg = svg.append("g").attr("transform", `translate(${k === 1 ? p.l : 4},${12 * k})`);
+  // legend entries spaced by their text width when enlarged, so they cannot run into each other
+  const lgx = k === 1 ? [0, 58, 128, 198, 288]
+    : variants.reduce((a, [, lab], i) => (i ? [...a, a[i - 1] + (String(i).length + 1 + variants[i - 1][1].length) * S * 0.55 + 10] : [0]), []);
   variants.forEach(([v, lab], i) => {
-    const xo = [0, 58, 128, 198, 288][i];
-    txt(lg, xo, 0.5, `${i + 1} ${lab}`, { size: FS_S, color: MUTE });
+    txt(lg, lgx[i], 0.5, `${i + 1} ${lab}`, { size: S, color: MUTE });
   });
   order.forEach(b => variants.forEach(([v], i) =>
-    txt(g, p.l - 3, yB(b) + yV(v) + yV.bandwidth() / 2 + 2.2, `${i + 1}`, { anchor: "end", size: FS_S, color: MUTE })));
-  save(dom, "figS5_sensitivity");
+    txt(g, p.l - 3, yB(b) + yV(v) + yV.bandwidth() / 2 + 2.2 * Math.min(k, 1.15), `${i + 1}`, { anchor: "end", size: Math.min(S, FS_S * 1.15), color: MUTE })));
+  save(dom, name);
 }
 
-fig1(); fig2(); fig3(); fig4();
-figS1(); figS2(); figS3(); figS4(); figS5();
+if (process.env.MDBC_PREPRINT_FIG3) {
+  figS4({ k: 1.37, name: "figS4_power_preprint" }); figS5({ k: 1.37, name: "figS5_sensitivity_preprint" });
+} else {
+  fig1(); fig2(); fig3(); fig4();
+  figS1(); figS2(); figS3(); figS4(); figS5();
+}
 console.log("done.");
